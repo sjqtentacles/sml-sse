@@ -68,9 +68,16 @@ struct
     | "data"  => { event = #event acc, data = value :: #data acc, id = #id acc, retry = #retry acc }
     | "id"    => { event = #event acc, data = #data acc, id = SOME value, retry = #retry acc }
     | "retry" =>
+        (* Parse via IntInf and bound to 32-bit so a large untrusted retry never
+           raises Overflow (Int.fromString does past 2^31 on 32-bit MLton, but
+           not on 63-bit Poly/ML — a crash and a cross-compiler divergence). An
+           out-of-range value is left unset, like any value that cannot apply. *)
         if allDigits value then
-          (case Int.fromString value of
-             SOME n => { event = #event acc, data = #data acc, id = #id acc, retry = SOME n }
+          (case IntInf.fromString value of
+             SOME n =>
+               if n >= ~2147483648 andalso n <= 2147483647
+               then { event = #event acc, data = #data acc, id = #id acc, retry = SOME (IntInf.toInt n) }
+               else acc
            | NONE => acc)
         else acc
     | _ => acc

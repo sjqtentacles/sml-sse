@@ -86,6 +86,29 @@ struct
                   Sse.decode "event: first\nevent: second\nid: 8\nid: 9\nretry: 100\nretry: 200\ndata: d\n\n")
 
       (* ---------------------------------------------------------- *)
+      (* Int.fromString raises Overflow past 2^31 on MLton (32-bit int) but not
+         on Poly/ML (63-bit int): a crash AND a byte-identical divergence. An
+         oversized all-digit retry must be left unset (retry = NONE, as with any
+         value that cannot be applied), never raise Overflow. *)
+      val () = section "decode: oversized retry left unset (no Overflow)"
+      fun outcome thunk =
+        (thunk (); "ok") handle Overflow => "overflow" | _ => "other"
+      (* 2^31 (2147483648) — the boundary that overflows 32-bit int. *)
+      val () = checkString "retry 2147483648 never raises Overflow"
+                 ("ok", outcome (fn () => Sse.decode "retry: 2147483648\ndata: z\n\n"))
+      val () = checkEvents "retry 2147483648 leaves retry unset"
+                 ([msg (NONE, "z", NONE, NONE)],
+                  Sse.decode "retry: 2147483648\ndata: z\n\n")
+      (* 12-digit value — well past 2^31. *)
+      val () = checkEvents "retry 999999999999 leaves retry unset"
+                 ([msg (NONE, "z", NONE, NONE)],
+                  Sse.decode "retry: 999999999999\ndata: z\n\n")
+      (* In-range boundary still sets retry. *)
+      val () = checkEvents "retry 2147483647 sets value (in range)"
+                 ([msg (NONE, "z", NONE, SOME 2147483647)],
+                  Sse.decode "retry: 2147483647\ndata: z\n\n")
+
+      (* ---------------------------------------------------------- *)
       val () = section "decode: multiple events in a stream"
       val () = checkEvents "three events dispatched in order"
                  ([msg (NONE, "1", NONE, NONE),

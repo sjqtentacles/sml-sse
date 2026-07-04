@@ -129,20 +129,26 @@ examples/
   demo.sml   decode + re-encode walkthrough
 test/
   harness.sml    shared assertion harness
-  test.sml       canonical WHATWG stream vectors (33 checks)
+  test.sml       canonical WHATWG stream vectors (37 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-33 deterministic checks against canonical `text/event-stream` vectors:
+37 deterministic checks against canonical `text/event-stream` vectors:
 comment handling, single/multi-line `data`, leading-space stripping, named
 `event`, `id`/`retry` (digits-only) fields, last-value-wins, multiple events
 per stream, blocks with no data not dispatched, **CRLF / bare-CR / mixed**
 line endings, trailing blocks at EOF, `decodeOne`, canonical encode field
-order, and full `decode`/`encode` round-trips. Run `make all-tests` to verify
-byte-identical output under both compilers.
+order, an **oversized `retry`** left unset, and full `decode`/`encode`
+round-trips. Run `make all-tests` to verify byte-identical output under both
+compilers.
+
+The `retry:` field is parsed with a bounded 32-bit check, so a large untrusted
+value can never raise `Overflow`. This keeps output identical across MLton
+(32-bit `int`) and Poly/ML (63-bit `int`): a `retry` outside the 32-bit range is
+left unset (`retry = NONE`), just like a non-numeric value.
 
 ## License
 
