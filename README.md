@@ -23,12 +23,14 @@ type event = { event : string option   (* `event:`; NONE = default "message" *)
 
 Following the WHATWG line-by-line stream parser:
 
+- one leading UTF-8 byte order mark is dropped;
 - lines are split on **LF**, **CR**, or **CRLF**;
 - a line beginning with `:` is a comment and is ignored;
 - a `field: value` line strips a single leading space after the colon;
 - a line with no colon is a field with an empty value;
 - `data` fields accumulate, joined by `"\n"`;
 - `event`, `id`, and `retry` take their last value in a block;
+- an `id` value containing U+0000 is ignored;
 - `retry` is only set when the value is all ASCII digits;
 - a blank line dispatches the accumulated block as an event, but only when at
   least one `data` field was seen (matching the spec, which does not dispatch
@@ -37,6 +39,9 @@ Following the WHATWG line-by-line stream parser:
 
 Encoding emits a deterministic field order (`event`, `id`, `retry`, `data`),
 one `data:` line per line of `data`, and a trailing blank line per event.
+Lines of `data` end at LF, CR or CRLF, so a CR in `data` decodes back as
+`"\n"`. An event with no wire form raises `Invalid`: a CR or LF in `event` or
+`id`, a NUL in `id`, or a negative `retry`.
 
 ## API
 
@@ -46,6 +51,7 @@ structure Sse : sig
                , data  : string
                , id    : string option
                , retry : int option }
+  exception Invalid of string                  (* raised by encode, encodeOne *)
   val decode    : string -> event list        (* parse a whole stream *)
   val decodeOne : string -> event option       (* parse a single block *)
   val encode    : event list -> string         (* canonical wire format *)
@@ -129,14 +135,14 @@ examples/
   demo.sml   decode + re-encode walkthrough
 test/
   harness.sml    shared assertion harness
-  test.sml       canonical WHATWG stream vectors (37 checks)
+  test.sml       canonical WHATWG stream vectors (57 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-37 deterministic checks against canonical `text/event-stream` vectors:
+57 deterministic checks against canonical `text/event-stream` vectors:
 comment handling, single/multi-line `data`, leading-space stripping, named
 `event`, `id`/`retry` (digits-only) fields, last-value-wins, multiple events
 per stream, blocks with no data not dispatched, **CRLF / bare-CR / mixed**
