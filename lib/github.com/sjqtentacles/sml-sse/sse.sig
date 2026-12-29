@@ -17,12 +17,14 @@
      , retry : int option }     (* `retry:` reconnection time, ms; digits only *)
 
    Decoding rules (per the WHATWG line-by-line stream parser):
+     - one leading UTF-8 byte order mark is dropped;
      - lines are split on LF, CR, or CRLF;
      - a line beginning with `:` is a comment and is ignored;
      - a `field: value` line strips a single leading space after the colon;
      - a line with no colon is treated as a field with an empty value;
      - `data` fields accumulate, joined by "\n";
      - `event`, `id` and `retry` take their last value in a block;
+     - an `id` value containing U+0000 is ignored;
      - `retry` is only set when the value is all ASCII digits;
      - a blank line dispatches the accumulated block as an event, but only
        when at least one `data` field was seen (matches the spec, which does
@@ -31,7 +33,9 @@
 
    Encoding emits the canonical stream with a deterministic field order
    (event, id, retry, data), one `data:` line per line of `data`, and a
-   trailing blank line terminating each event. *)
+   trailing blank line terminating each event. Lines of `data` end at LF, CR
+   or CRLF, so a CR inside `data` decodes back as "\n". An event that has no
+   wire form is rejected with `Invalid` (see below). *)
 
 signature SSE =
 sig
@@ -39,6 +43,11 @@ sig
                , data  : string
                , id    : string option
                , retry : int option }
+
+  (* Raised by `encode` and `encodeOne` when `event` or `id` contains CR or LF
+     (it would forge further lines), `id` contains NUL (decoders ignore such an
+     id), or `retry` is negative (only digits are allowed). *)
+  exception Invalid of string
 
   (* Parse a whole event stream into the events it dispatches, in order. *)
   val decode    : string -> event list

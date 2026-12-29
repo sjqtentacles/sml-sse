@@ -9,6 +9,10 @@ struct
                , id    : string option
                , retry : int option }
 
+  exception Invalid of string
+
+  fun hasChar c s = CharVector.exists (fn d => d = c) s
+
   (* ---- line splitting on LF / CR / CRLF ----
 
      A terminator ends the current line. A non-empty remainder after the last
@@ -66,7 +70,9 @@ struct
     case field of
       "event" => { event = SOME value, data = #data acc, id = #id acc, retry = #retry acc }
     | "data"  => { event = #event acc, data = value :: #data acc, id = #id acc, retry = #retry acc }
-    | "id"    => { event = #event acc, data = #data acc, id = SOME value, retry = #retry acc }
+    | "id"    =>
+        if hasChar #"\000" value then acc
+        else { event = #event acc, data = #data acc, id = SOME value, retry = #retry acc }
     | "retry" =>
         (* Parse via IntInf and bound to 32-bit so a large untrusted retry never
            raises Overflow (Int.fromString does past 2^31 on 32-bit MLton, but
@@ -91,9 +97,12 @@ struct
                  , id = #id acc
                  , retry = #retry acc }
 
+  fun dropBom s =
+    if String.isPrefix "\239\187\191" s then String.extract (s, 3, NONE) else s
+
   fun decode s =
     let
-      val lines = splitLines s
+      val lines = splitLines (dropBom s)
       fun step (line, (acc, out)) =
         if line = "" then
           (case dispatch acc of
@@ -116,13 +125,35 @@ struct
   fun fieldLine (field, value) =
     field ^ ":" ^ (if value = "" then "" else " " ^ value)
 
+  (* `event` and `id` occupy exactly one line each. *)
+  fun oneLine (field, value) =
+    if hasChar #"\n" value orelse hasChar #"\r" value
+    then raise Invalid (field ^ " contains a line break")
+    else fieldLine (field, value)
+
+  fun idLine value =
+    if hasChar #"\000" value then raise Invalid "id contains NUL"
+    else oneLine ("id", value)
+
+  fun retryLine n =
+    if n < 0 then raise Invalid "retry is negative"
+    else fieldLine ("retry", Int.toString n)
+
+  (* the lines of `data`, ended by LF, CR or CRLF. Unlike `splitLines` a
+     trailing terminator is followed by one more (empty) line. *)
+  fun dataLinesOf s =
+    if s = "" then [""]
+    else case String.sub (s, String.size s - 1) of
+           #"\n" => splitLines s @ [""]
+         | #"\r" => splitLines s @ [""]
+         | _ => splitLines s
+
   fun encodeOne ({event, data, id, retry} : event) =
     let
-      val evLines    = case event of SOME s => [fieldLine ("event", s)] | NONE => []
-      val idLines    = case id    of SOME s => [fieldLine ("id", s)]    | NONE => []
-      val retryLines = case retry of SOME n => [fieldLine ("retry", Int.toString n)] | NONE => []
-      val dataLines  = List.map (fn d => fieldLine ("data", d))
-                                (String.fields (fn c => c = #"\n") data)
+      val evLines    = case event of SOME s => [oneLine ("event", s)] | NONE => []
+      val idLines    = case id    of SOME s => [idLine s] | NONE => []
+      val retryLines = case retry of SOME n => [retryLine n] | NONE => []
+      val dataLines  = List.map (fn d => fieldLine ("data", d)) (dataLinesOf data)
       val all = evLines @ idLines @ retryLines @ dataLines
     in
       String.concat (List.map (fn l => l ^ "\n") all) ^ "\n"

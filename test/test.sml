@@ -176,6 +176,64 @@ struct
                  ("", Sse.encode [])
 
       (* ---------------------------------------------------------- *)
+      val () = section "encode: CR and CRLF inside data end a line"
+      val () = checkString "bare CR splits data"
+                 ("data: a\ndata: b\n\n", Sse.encodeOne (msg (NONE, "a\rb", NONE, NONE)))
+      val () = checkString "CRLF splits data once"
+                 ("data: a\ndata: b\n\n", Sse.encodeOne (msg (NONE, "a\r\nb", NONE, NONE)))
+      val () = checkString "LF CR is two breaks"
+                 ("data: a\ndata:\ndata: b\n\n", Sse.encodeOne (msg (NONE, "a\n\rb", NONE, NONE)))
+      val () = checkString "trailing CR keeps an empty last line"
+                 ("data: a\ndata:\n\n", Sse.encodeOne (msg (NONE, "a\r", NONE, NONE)))
+      val () = checkString "trailing LF keeps an empty last line"
+                 ("data: a\ndata:\n\n", Sse.encodeOne (msg (NONE, "a\n", NONE, NONE)))
+      val () = checkString "data of one LF is two empty lines"
+                 ("data:\ndata:\n\n", Sse.encodeOne (msg (NONE, "\n", NONE, NONE)))
+      val () = checkEvents "text after a CR survives a round trip"
+                 ([msg (NONE, "a\nb", NONE, NONE)],
+                  Sse.decode (Sse.encodeOne (msg (NONE, "a\rb", NONE, NONE))))
+
+      (* ---------------------------------------------------------- *)
+      val () = section "encode: events with no wire form raise Invalid"
+      fun invalid e = (ignore (Sse.encodeOne e); false) handle Sse.Invalid _ => true
+      val () = checkBool "LF in event"
+                 (true, invalid (msg (SOME "x\ndata: forged", "real", NONE, NONE)))
+      val () = checkBool "CR in event"
+                 (true, invalid (msg (SOME "x\rdata: forged", "real", NONE, NONE)))
+      val () = checkBool "LF in id"
+                 (true, invalid (msg (NONE, "real", SOME "7\n\ndata: forged", NONE)))
+      val () = checkBool "CR in id"
+                 (true, invalid (msg (NONE, "real", SOME "7\r", NONE)))
+      val () = checkBool "NUL in id"
+                 (true, invalid (msg (NONE, "real", SOME "a\000b", NONE)))
+      val () = checkBool "negative retry"
+                 (true, invalid (msg (NONE, "x", NONE, SOME ~5)))
+      val () = checkBool "encode rejects a bad event in a list"
+                 (true, (ignore (Sse.encode [msg (NONE, "ok", NONE, NONE),
+                                             msg (SOME "a\nb", "x", NONE, NONE)]); false)
+                        handle Sse.Invalid _ => true)
+      val () = checkString "retry 0 is valid"
+                 ("retry: 0\ndata: x\n\n", Sse.encodeOne (msg (NONE, "x", NONE, SOME 0)))
+
+      (* ---------------------------------------------------------- *)
+      val () = section "decode: byte order mark"
+      val () = checkEvents "leading BOM is dropped"
+                 ([msg (NONE, "x", NONE, NONE)], Sse.decode "\239\187\191data: x\n\n")
+      val () = checkEvents "only one BOM is dropped"
+                 ([], Sse.decode "\239\187\191\239\187\191data: x\n\n")
+      val () = checkEvents "BOM inside data is kept"
+                 ([msg (NONE, "\239\187\191x", NONE, NONE)],
+                  Sse.decode "data: \239\187\191x\n\n")
+
+      (* ---------------------------------------------------------- *)
+      val () = section "decode: id containing NUL is ignored"
+      val () = checkEvents "NUL id leaves id unset"
+                 ([msg (NONE, "x", NONE, NONE)], Sse.decode "id: a\000b\ndata: x\n\n")
+      val () = checkEvents "NUL id keeps the earlier id"
+                 ([msg (NONE, "x", SOME "7", NONE)],
+                  Sse.decode "id: 7\nid: \000\ndata: x\n\n")
+
+      (* ---------------------------------------------------------- *)
       val () = section "round-trip: decode . encode . decode"
       val events = [ msg (NONE, "line1\nline2", NONE, NONE)
                    , msg (SOME "add", "73", NONE, NONE)
